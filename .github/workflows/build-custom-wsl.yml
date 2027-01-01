@@ -63,8 +63,19 @@ jobs:
             $repo = "TheEndHunter/$($item.repo)"
             $run = gh api "repos/$repo/actions/runs/$($item.id)" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.path -ne ".github/workflows/$($item.workflow)") { throw "Unexpected or unsuccessful source workflow: $repo" }
-            gh run download $item.id --repo $repo --pattern $item.pattern --dir $item.dir
+            $json = gh api --paginate --slurp "repos/$repo/actions/runs/$($item.id)/artifacts?per_page=100"
+            if ($LASTEXITCODE -ne 0) { throw "Artifact listing failed: $repo" }
+            $pages = $json | ConvertFrom-Json
+            $matchesFound = @($pages | ForEach-Object { $_.artifacts } | Where-Object { -not $_.expired -and $_.name -like $item.pattern })
+            if ($matchesFound.Count -ne 1) { throw "Expected exactly one non-expired artifact matching $($item.pattern) in $repo; found $($matchesFound.Count)" }
+            $artifactName = $matchesFound[0].name
+            Write-Host "Downloading $repo artifact $artifactName into $($item.dir)"
+            gh run download $item.id --repo $repo --name $artifactName --dir $item.dir
             if ($LASTEXITCODE -ne 0) { throw "Artifact download failed: $repo" }
+            if (-not (Test-Path -LiteralPath (Join-Path $item.dir 'SHA256SUMS') -PathType Leaf)) {
+              Get-ChildItem -LiteralPath $item.dir -Recurse | Select-Object -ExpandProperty FullName | Write-Host
+              throw "Artifact $artifactName does not contain SHA256SUMS at its root"
+            }
           }
           ./tools/stage-custom-stack.ps1 -Architecture $env:ARCH -KernelDirectory kernel-download -WslgDirectory wslg-download -OutputDirectory staged-stack
       - name: Test custom artifact staging
