@@ -12,9 +12,9 @@ message(STATUS "Loading user configuration")
 
 if(WSL_DEV_BINARY_PATH)
     file(MAKE_DIRECTORY ${WSL_DEV_BINARY_PATH})
-    file(CREATE_LINK "${KERNEL_SOURCE_DIR}/bin/${TARGET_PLATFORM}/kernel" "${WSL_DEV_BINARY_PATH}/kernel" SYMBOLIC)
-    file(COPY_FILE "${WSLG_SOURCE_DIR}/${TARGET_PLATFORM}/system.vhd" "${WSL_DEV_BINARY_PATH}/system.vhd" ONLY_IF_DIFFERENT)
-    file(COPY_FILE "${KERNEL_SOURCE_DIR}/bin/${TARGET_PLATFORM}/artifacts.vhd" "${WSL_DEV_BINARY_PATH}/artifacts.vhd" ONLY_IF_DIFFERENT)
+    file(CREATE_LINK "${WSL_PACKAGE_KERNEL}" "${WSL_DEV_BINARY_PATH}/kernel" SYMBOLIC)
+    file(COPY_FILE "${WSL_PACKAGE_SYSTEM_VHD}" "${WSL_DEV_BINARY_PATH}/system.vhd" ONLY_IF_DIFFERENT)
+    file(COPY_FILE "${WSL_PACKAGE_MODULES}" "${WSL_DEV_BINARY_PATH}/artifacts.vhd" ONLY_IF_DIFFERENT)
 
     # read-only VHDs need to be world readable to mount successfully.
     execute_process(
