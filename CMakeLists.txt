@@ -163,6 +163,8 @@ find_nuget_package(WinUIEx WINUIEX /)
 # WSLC C# API packages
 find_nuget_package(Microsoft.Windows.CsWinRT CSWINRT /)
 
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/customStack.cmake")
+
 set(WSLG_TS_PLUGIN_DLL "WSLDVCPlugin.dll")
 
 set(SUPPORTED_LANGS cs-CZ;da-DK;de-DE;en-GB;en-US;es-ES;fi-FI;fr-FR;hu-HU;it-IT;ja-JP;ko-KR;nb-NO;nl-NL;pl-PL;pt-BR;pt-PT;ru-RU;sv-SE;tr-TR;zh-CN;zh-TW)
