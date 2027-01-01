@@ -104,7 +104,14 @@ jobs:
           $exe = Get-Item "packages/$($rdp.id).$($rdp.version)/build/native/bin/$env:ARCH/msrdc.exe"
           $actual = $exe.VersionInfo.FileVersion
           Write-Host "MSRDC dependency $($rdp.version); executable $actual"
-          if ($actual -notmatch ('^' + [regex]::Escape($rdp.version) + '(?:\\.|$)')) { throw 'MSRDC executable version mismatch' }
+          $expectedVersion = [version]$rdp.version
+          $actualVersion = [version]$actual
+          if ($actualVersion.Major -ne $expectedVersion.Major -or
+              $actualVersion.Minor -ne $expectedVersion.Minor -or
+              $actualVersion.Build -ne $expectedVersion.Build -or
+              [Math]::Max(0, $actualVersion.Revision) -ne [Math]::Max(0, $expectedVersion.Revision)) {
+            throw "MSRDC executable version mismatch: expected $expectedVersion, found $actualVersion"
+          }
       - name: Build MSI
         shell: pwsh
         run: |
