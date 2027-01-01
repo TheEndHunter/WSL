@@ -1,5 +1,14 @@
 name: Build WSL Windows package
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/build-custom-wsl.yml'
+      - 'tools/stage-custom-stack.ps1'
+      - 'cmake/customStack.cmake'
+      - 'CMakeLists.txt'
+      - 'msipackage/**'
+      - 'packages.config'
+      - 'nuget.config'
   workflow_dispatch:
     inputs:
       architecture:
@@ -26,10 +35,10 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 180
     env:
-      ARCH: ${{ inputs.architecture }}
+      ARCH: ${{ inputs.architecture || 'x64' }}
       KERNEL_RUN: ${{ inputs.kernel_run }}
       WSLG_RUN: ${{ inputs.wslg_run }}
-      PACKAGE_VERSION: ${{ inputs.package_version }}
+      PACKAGE_VERSION: ${{ inputs.package_version || '3.1.0.1' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,7 +53,7 @@ jobs:
             if ($id -and $id -notmatch '^\d+$') { throw 'Invalid run ID' }
           }
       - name: Download selected artifacts
-        if: inputs.kernel_run != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.kernel_run != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.STACK_ARTIFACT_TOKEN }}
@@ -58,22 +67,33 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Artifact download failed: $repo" }
           }
           ./tools/stage-custom-stack.ps1 -Architecture $env:ARCH -KernelDirectory kernel-download -WslgDirectory wslg-download -OutputDirectory staged-stack
+      - name: Test custom artifact staging
+        shell: pwsh
+        run: ./tools/test-stage-custom-stack.ps1
       - name: Cache NuGet packages
         uses: actions/cache@v4
         with:
           path: packages
-          key: wsl-nuget-v1-${{ runner.os }}-${{ inputs.architecture }}-${{ hashFiles('packages.config', 'nuget.config') }}
+          key: wsl-nuget-v1-${{ runner.os }}-${{ inputs.architecture || 'x64' }}-${{ hashFiles('packages.config', 'nuget.config') }}
       - name: Configure Windows build
         shell: pwsh
         run: |
-          $args = @('.', '-A', $env:ARCH, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_SYSTEM_VERSION=10.0.26100.0', "-DPACKAGE_VERSION=$env:PACKAGE_VERSION", '-DOFFICIAL_BUILD=OFF', '-DWSL_BUILD_WSL_SETTINGS=ON')
+          $cmakeArgs = @('.', '-A', $env:ARCH, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_SYSTEM_VERSION=10.0.26100.0', "-DPACKAGE_VERSION=$env:PACKAGE_VERSION", '-DOFFICIAL_BUILD=OFF', '-DWSL_BUILD_WSL_SETTINGS=ON')
           if ($env:KERNEL_RUN) {
             $p = Get-Content staged-stack/provenance.json -Raw | ConvertFrom-Json
             $stage = (Resolve-Path staged-stack).Path.Replace('\','/')
-            $args += @("-DWSL_CUSTOM_KERNEL_DIR=$stage/kernel", "-DWSL_CUSTOM_KERNEL_VERSION=$($p.kernelRelease)", "-DWSL_CUSTOM_SYSTEM_VHD=$stage/system.vhd", "-DWSL_CUSTOM_WSLG_VERSION=$($p.wslgVersion)")
+            $cmakeArgs += @("-DWSL_CUSTOM_KERNEL_DIR=$stage/kernel", "-DWSL_CUSTOM_KERNEL_VERSION=$($p.kernelRelease)", "-DWSL_CUSTOM_SYSTEM_VHD=$stage/system.vhd", "-DWSL_CUSTOM_WSLG_VERSION=$($p.wslgVersion)")
           }
-          cmake @args
+          cmake @cmakeArgs
           if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed' }
+      - name: Verify restored MSRDC executable
+        shell: pwsh
+        run: |
+          $rdp = ([xml](Get-Content packages.config -Raw)).packages.package | Where-Object id -eq 'Microsoft.RemoteDesktop.Client.MSRDC.SessionHost'
+          $exe = Get-Item "packages/$($rdp.id).$($rdp.version)/build/native/bin/$env:ARCH/msrdc.exe"
+          $actual = $exe.VersionInfo.FileVersion
+          Write-Host "MSRDC dependency $($rdp.version); executable $actual"
+          if ($actual -notmatch ('^' + [regex]::Escape($rdp.version) + '(?:\\.|$)')) { throw 'MSRDC executable version mismatch' }
       - name: Build MSI
         shell: pwsh
         run: |
@@ -90,6 +110,6 @@ jobs:
           @{ wslCommit=$env:GITHUB_SHA; architecture=$env:ARCH; msrdcDependency=$rdp.version; kernelRun=$env:KERNEL_RUN; wslgRun=$env:WSLG_RUN; msiSha256=(Get-FileHash $msi).Hash } | ConvertTo-Json | Set-Content output/build-info.json
       - uses: actions/upload-artifact@v4
         with:
-          name: wsl-development-${{ inputs.architecture }}
+          name: wsl-development-${{ inputs.architecture || 'x64' }}
           path: output/
           if-no-files-found: error
