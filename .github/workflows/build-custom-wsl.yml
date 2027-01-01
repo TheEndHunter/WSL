@@ -1,0 +1,95 @@
+name: Build WSL Windows package
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        type: choice
+        options: [x64, arm64]
+        default: x64
+      kernel_run:
+        description: Kernel workflow run ID (leave both run IDs blank for stock)
+        type: string
+        default: ''
+      wslg_run:
+        description: WSLg workflow run ID
+        type: string
+        default: ''
+      package_version:
+        description: Four-part development MSI version
+        type: string
+        required: true
+        default: '3.1.0.1'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      ARCH: ${{ inputs.architecture }}
+      KERNEL_RUN: ${{ inputs.kernel_run }}
+      WSLG_RUN: ${{ inputs.wslg_run }}
+      PACKAGE_VERSION: ${{ inputs.package_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Validate inputs
+        shell: pwsh
+        run: |
+          if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'Invalid package version' }
+          if ([bool]$env:KERNEL_RUN -ne [bool]$env:WSLG_RUN) { throw 'Supply both run IDs or neither' }
+          foreach ($id in @($env:KERNEL_RUN,$env:WSLG_RUN)) {
+            if ($id -and $id -notmatch '^\d+$') { throw 'Invalid run ID' }
+          }
+      - name: Download selected artifacts
+        if: inputs.kernel_run != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.STACK_ARTIFACT_TOKEN }}
+        run: |
+          if (-not $env:GH_TOKEN) { throw 'Configure STACK_ARTIFACT_TOKEN with Actions read access to both component repositories' }
+          foreach ($item in @(@{repo='WSL2-Linux-Kernel';id=$env:KERNEL_RUN;workflow='wsl-7.3.yml';pattern="wsl-*-android-$env:ARCH";dir='kernel-download'},@{repo='wslg';id=$env:WSLG_RUN;workflow='azure-linux-4.yml';pattern="wslg-azure-linux-4-$env:ARCH";dir='wslg-download'})) {
+            $repo = "TheEndHunter/$($item.repo)"
+            $run = gh api "repos/$repo/actions/runs/$($item.id)" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.path -ne ".github/workflows/$($item.workflow)") { throw "Unexpected or unsuccessful source workflow: $repo" }
+            gh run download $item.id --repo $repo --pattern $item.pattern --dir $item.dir
+            if ($LASTEXITCODE -ne 0) { throw "Artifact download failed: $repo" }
+          }
+          ./tools/stage-custom-stack.ps1 -Architecture $env:ARCH -KernelDirectory kernel-download -WslgDirectory wslg-download -OutputDirectory staged-stack
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: packages
+          key: wsl-nuget-v1-${{ runner.os }}-${{ inputs.architecture }}-${{ hashFiles('packages.config', 'nuget.config') }}
+      - name: Configure Windows build
+        shell: pwsh
+        run: |
+          $args = @('.', '-A', $env:ARCH, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_SYSTEM_VERSION=10.0.26100.0', "-DPACKAGE_VERSION=$env:PACKAGE_VERSION", '-DOFFICIAL_BUILD=OFF', '-DWSL_BUILD_WSL_SETTINGS=ON')
+          if ($env:KERNEL_RUN) {
+            $p = Get-Content staged-stack/provenance.json -Raw | ConvertFrom-Json
+            $stage = (Resolve-Path staged-stack).Path.Replace('\','/')
+            $args += @("-DWSL_CUSTOM_KERNEL_DIR=$stage/kernel", "-DWSL_CUSTOM_KERNEL_VERSION=$($p.kernelRelease)", "-DWSL_CUSTOM_SYSTEM_VHD=$stage/system.vhd", "-DWSL_CUSTOM_WSLG_VERSION=$($p.wslgVersion)")
+          }
+          cmake @args
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed' }
+      - name: Build MSI
+        shell: pwsh
+        run: |
+          cmake --build . --config Release --target msipackage -- -m
+          if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
+      - name: Record package provenance
+        shell: pwsh
+        run: |
+          $null = New-Item -ItemType Directory -Path output
+          $msi = "bin/$env:ARCH/Release/wsl.msi"
+          Copy-Item $msi output/
+          if (Test-Path staged-stack/provenance.json) { Copy-Item staged-stack/provenance.json output/component-provenance.json }
+          $rdp = ([xml](Get-Content packages.config -Raw)).packages.package | Where-Object id -eq 'Microsoft.RemoteDesktop.Client.MSRDC.SessionHost'
+          @{ wslCommit=$env:GITHUB_SHA; architecture=$env:ARCH; msrdcDependency=$rdp.version; kernelRun=$env:KERNEL_RUN; wslgRun=$env:WSLG_RUN; msiSha256=(Get-FileHash $msi).Hash } | ConvertTo-Json | Set-Content output/build-info.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wsl-development-${{ inputs.architecture }}
+          path: output/
+          if-no-files-found: error
