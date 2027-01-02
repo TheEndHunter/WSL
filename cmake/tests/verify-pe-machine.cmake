@@ -1,0 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/../validatePeMachine.cmake")
+if(NOT DEFINED PE_BINARY OR NOT DEFINED PE_PLATFORM)
+    message(FATAL_ERROR "PE_BINARY and PE_PLATFORM required")
+endif()
+wsl_validate_pe_machine("${PE_BINARY}" "${PE_PLATFORM}")
