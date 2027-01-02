@@ -1,0 +1,30 @@
+name: WSL DVC staging regression
+on:
+  pull_request:
+    paths:
+      - 'cmake/validatePeMachine.cmake'
+      - 'cmake/customStack.cmake'
+      - 'cmake/tests/verify-pe-machine.cmake'
+      - 'CMakeLists.txt'
+      - 'msipackage/CMakeLists.txt'
+      - '.github/workflows/wsldvc-staging.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  staging:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check actual x64 PE and reject incorrect architecture
+        shell: pwsh
+        run: |
+          $pe = "$env:SystemRoot\System32\cmd.exe"
+          cmake "-DPE_BINARY=$pe" -DPE_PLATFORM=x64 -P cmake/tests/verify-pe-machine.cmake
+          if ($LASTEXITCODE -ne 0) { throw 'Valid x64 PE rejected' }
+          cmake "-DPE_BINARY=$pe" -DPE_PLATFORM=arm64 -P cmake/tests/verify-pe-machine.cmake
+          if ($LASTEXITCODE -eq 0) { throw 'Wrong architecture accepted' }
+          "not a PE" | Set-Content invalid.dll
+          cmake "-DPE_BINARY=$PWD/invalid.dll" -DPE_PLATFORM=x64 -P cmake/tests/verify-pe-machine.cmake
+          if ($LASTEXITCODE -eq 0) { throw 'Invalid PE accepted' }
+          exit 0

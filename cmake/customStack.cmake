@@ -1,5 +1,4 @@
-# Select locally staged Linux artifacts without replacing the Windows RDP plugin.
-# The stock NuGet packages remain the default and supply the host-side files.
+# Select locally staged artifacts. Stock packages remain the default.
 set(WSL_CUSTOM_KERNEL_DIR "" CACHE PATH "Directory containing kernel and artifacts.vhd for TARGET_PLATFORM")
 set(WSL_CUSTOM_KERNEL_VERSION "" CACHE STRING "Version of the staged kernel")
 set(WSL_CUSTOM_SYSTEM_VHD "" CACHE FILEPATH "Custom WSLg system VHD for TARGET_PLATFORM")
@@ -31,4 +30,19 @@ if(WSL_CUSTOM_KERNEL_DIR OR WSL_CUSTOM_SYSTEM_VHD)
         endif()
     endforeach()
     message(STATUS "WSL component selection (${TARGET_PLATFORM}): kernel=${KERNEL_VERSION}, WSLg=${WSLG_VERSION}")
+endif()
+
+# The Windows DVC plugin is independent of the custom Linux image and MSRDC.
+# Select it only when explicitly testing a matching locally built plugin.
+set(WSL_CUSTOM_WSLDVC_DIR "" CACHE PATH "Directory containing the custom WSLDVCPlugin.dll and PDB")
+set(WSL_PACKAGE_WSLDVC_DIR "${WSLG_SOURCE_DIR}/${TARGET_PLATFORM}")
+if(WSL_CUSTOM_WSLDVC_DIR)
+    include("${CMAKE_CURRENT_LIST_DIR}/validatePeMachine.cmake")
+    wsl_validate_pe_machine("${WSL_CUSTOM_WSLDVC_DIR}/WSLDVCPlugin.dll" "${TARGET_PLATFORM}")
+    if(NOT EXISTS "${WSL_CUSTOM_WSLDVC_DIR}/WSLDVCPlugin.pdb" OR IS_DIRECTORY "${WSL_CUSTOM_WSLDVC_DIR}/WSLDVCPlugin.pdb")
+        message(FATAL_ERROR "Custom WSLDVCPlugin requires its matching PDB")
+    endif()
+    set(WSL_PACKAGE_WSLDVC_DIR "${WSL_CUSTOM_WSLDVC_DIR}")
+    file(SHA256 "${WSL_PACKAGE_WSLDVC_DIR}/WSLDVCPlugin.dll" plugin_hash)
+    message(STATUS "Custom WSLDVCPlugin (${TARGET_PLATFORM}): SHA256=${plugin_hash}")
 endif()
